@@ -1,45 +1,140 @@
-
 name: Action Trailer Render
 
-'on':
+on:
   workflow_dispatch:
+  push:
+    paths:
+      - '*.zip'
+      - '**/*.zip'
+      - '.github/workflows/render.yml'
+
+permissions:
+  contents: read
 
 jobs:
   render:
+    name: Render Full HD Video
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
     steps:
-      - name: Checkout
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Setup Node
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
-      - name: Extract ZIP
+      - name: Install System Dependencies
+        shell: bash
         run: |
+          sudo apt-get update
+          sudo apt-get install -y unzip ffmpeg
+
+      - name: Find and Extract Project ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+
           mkdir -p project
-          unzip -q "action trailer remotion.zip" -d project
-          test -f project/action-trailer/package.json
 
-      - name: Install Dependencies
-        working-directory: project/action-trailer
-        run: npm install
+          mapfile -t ZIP_FILES < <(
+            find . -type f -iname '*.zip' \
+              -not -path './.git/*'
+          )
 
-      - name: Render Video
-        working-directory: project/action-trailer
+          if [ "${#ZIP_FILES[@]}" -ne 1 ]; then
+            echo "ERROR: Expected exactly one project ZIP."
+            echo "Found: ${#ZIP_FILES[@]}"
+            printf '%s\n' "${ZIP_FILES[@]}"
+            exit 1
+          fi
+
+          ZIP_FILE="${ZIP_FILES[0]}"
+
+          echo "Using ZIP: $ZIP_FILE"
+
+          unzip -t "$ZIP_FILE"
+          unzip -q "$ZIP_FILE" -d project
+
+          PACKAGE_FILE="$(
+            find project -type f \
+              -name package.json \
+              -not -path '*/node_modules/*' \
+              -print -quit
+          )"
+
+          if [ -z "$PACKAGE_FILE" ]; then
+            echo "ERROR: package.json not found."
+            exit 1
+          fi
+
+          PROJECT_DIR="$(dirname "$PACKAGE_FILE")"
+
+          test -f "$PROJECT_DIR/src/index.ts"
+          test -f "$PROJECT_DIR/src/Root.tsx"
+          test -f "$PROJECT_DIR/src/Video.tsx"
+          test -f "$PROJECT_DIR/public/hero.jpg"
+          test -f "$PROJECT_DIR/public/beat.wav"
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Project directory: $PROJECT_DIR"
+          echo "Project files verified."
+
+      - name: Install Project Dependencies
+        shell: bash
         run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          npm install --no-audit --no-fund
+          npx remotion --version
+
+      - name: Setup Remotion Browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$PROJECT_DIR"
+          npx remotion browser ensure
+
+      - name: Render Full HD Video
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cd "$PROJECT_DIR"
           mkdir -p out
-          npx remotion render src/index.ts Cinematic out/video.mp4 --codec h264
 
-      - name: Check Video
-        run: test -s project/action-trailer/out/video.mp4
+          npx remotion render \
+            src/index.ts \
+            Cinematic \
+            out/video.mp4 \
+            --codec=h264 \
+            --crf=18
 
-      - name: Upload Video
+      - name: Verify Rendered Video
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          VIDEO="$PROJECT_DIR/out/video.mp4"
+
+          test -s "$VIDEO"
+
+          echo "Video file verified."
+
+          ffprobe -v error \
+            -show_entries format=duration \
+            -of default=noprint_wrappers=1:nokey=1 \
+            "$VIDEO"
+
+          ls -lh "$VIDEO"
+
+      - name: Upload Rendered MP4
         uses: actions/upload-artifact@v4
         with:
           name: Action-Trailer-Full-HD
-          path: project/action-trailer/out/video.mp4
+          path: ${{ env.PROJECT_DIR }}/out/video.mp4
           if-no-files-found: error
+          retention-days: 7
