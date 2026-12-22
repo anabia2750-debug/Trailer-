@@ -1,8 +1,8 @@
-name: Render Action Trailer
+nname: Render Action Trailer
 
-on:
-workflow_dispatch:
-push:
+'on':
+  workflow_dispatch:
+  push:
 paths:
 - "action trailer remotion.zip"
 - ".github/workflows/render.yml"
