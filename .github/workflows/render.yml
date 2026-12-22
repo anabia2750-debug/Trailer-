@@ -1,3 +1,4 @@
+
 name: Action Trailer Render
 
 on:
@@ -26,94 +27,100 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install System Dependencies
+      - name: Install System Tools
         shell: bash
         run: |
+          set -e
           sudo apt-get update
           sudo apt-get install -y unzip ffmpeg
 
-      - name: Find and Extract Project ZIP
+      - name: Find and Extract ZIP
         shell: bash
         run: |
           set -euo pipefail
 
           mkdir -p project
 
-          mapfile -t ZIP_FILES < <(
+          mapfile -t FILES < <(
             find . -type f -iname '*.zip' \
               -not -path './.git/*'
           )
 
-          if [ "${#ZIP_FILES[@]}" -ne 1 ]; then
-            echo "ERROR: Expected exactly one project ZIP."
-            echo "Found: ${#ZIP_FILES[@]}"
-            printf '%s\n' "${ZIP_FILES[@]}"
+          if [ "${#FILES[@]}" -ne 1 ]; then
+            echo "ERROR: Exactly one ZIP is required."
+            printf '%s\n' "${FILES[@]}"
             exit 1
           fi
 
-          ZIP_FILE="${ZIP_FILES[0]}"
+          ZIP="${FILES[0]}"
 
-          echo "Using ZIP: $ZIP_FILE"
+          echo "Extracting: $ZIP"
 
-          unzip -t "$ZIP_FILE"
-          unzip -q "$ZIP_FILE" -d project
+          unzip -t "$ZIP"
+          unzip -q "$ZIP" -d project
 
-          PACKAGE_FILE="$(
+          PACKAGE="$(
             find project -type f \
               -name package.json \
               -not -path '*/node_modules/*' \
               -print -quit
           )"
 
-          if [ -z "$PACKAGE_FILE" ]; then
-            echo "ERROR: package.json not found."
+          if [ -z "$PACKAGE" ]; then
+            echo "ERROR: package.json missing"
             exit 1
           fi
 
-          PROJECT_DIR="$(dirname "$PACKAGE_FILE")"
+          DIR="$(dirname "$PACKAGE")"
 
-          test -f "$PROJECT_DIR/src/index.ts"
-          test -f "$PROJECT_DIR/src/Root.tsx"
-          test -f "$PROJECT_DIR/src/Video.tsx"
-          test -f "$PROJECT_DIR/public/hero.jpg"
-          test -f "$PROJECT_DIR/public/beat.wav"
+          test -f "$DIR/src/index.ts"
+          test -f "$DIR/src/Root.tsx"
+          test -f "$DIR/src/Video.tsx"
+          test -f "$DIR/public/hero.jpg"
+          test -f "$DIR/public/beat.wav"
 
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
 
-          echo "Project directory: $PROJECT_DIR"
-          echo "Project files verified."
+          echo "Project verified: $DIR"
 
-      - name: Install Project Dependencies
+      - name: Install Dependencies
         shell: bash
         run: |
           set -euo pipefail
+
           cd "$PROJECT_DIR"
+
           npm install --no-audit --no-fund
-          npx remotion --version
+
+          echo "Dependencies installed successfully."
+
+          test -x node_modules/.bin/remotion
 
       - name: Setup Remotion Browser
         shell: bash
         run: |
           set -euo pipefail
-          cd "$PROJECT_DIR"
-          npx remotion browser ensure
 
-      - name: Render Full HD Video
+          cd "$PROJECT_DIR"
+
+          ./node_modules/.bin/remotion browser ensure
+
+      - name: Render Video
         shell: bash
         run: |
           set -euo pipefail
 
           cd "$PROJECT_DIR"
+
           mkdir -p out
 
-          npx remotion render \
+          ./node_modules/.bin/remotion render \
             src/index.ts \
             Cinematic \
             out/video.mp4 \
-            --codec=h264 \
-            --crf=18
+            --codec=h264
 
-      - name: Verify Rendered Video
+      - name: Verify MP4
         shell: bash
         run: |
           set -euo pipefail
@@ -122,16 +129,15 @@ jobs:
 
           test -s "$VIDEO"
 
-          echo "Video file verified."
-
           ffprobe -v error \
             -show_entries format=duration \
-            -of default=noprint_wrappers=1:nokey=1 \
-            "$VIDEO"
+            -show_entries stream=width,height,codec_name \
+            -of json "$VIDEO"
 
+          echo "RENDER SUCCESSFUL"
           ls -lh "$VIDEO"
 
-      - name: Upload Rendered MP4
+      - name: Upload Final Video
         uses: actions/upload-artifact@v4
         with:
           name: Action-Trailer-Full-HD
